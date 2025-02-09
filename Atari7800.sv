@@ -42,10 +42,12 @@ module emu
 	output        VGA_F1,
 	output [1:0]  VGA_SL,
 	output        VGA_SCALER, // Force VGA scaler
+	output        VGA_DISABLE, // analog out is off
 
 	input  [11:0] HDMI_WIDTH,
 	input  [11:0] HDMI_HEIGHT,
 	output        HDMI_FREEZE,
+	output        HDMI_BLACKOUT,
 
 `ifdef MISTER_FB
 	// Use framebuffer in DDRAM (USE_FB=1 in qsf)
@@ -234,6 +236,12 @@ reg old_cart_download;
 `include "build_id.v"
 parameter CONF_STR = {
 	"ATARI7800;;",
+	//LLAPI: OSD menu item
+	//LLAPI Always ON
+	"-,>> LLAPI enabled core    <<;",
+	"-,>> Connect USER I/O port <<;",
+	"-;",
+	//END LLAPI	
 	"rL,Game Reset button;", //LLAPI specific status [53]
 	"tK,Game Select button;", //LLAPI specific status [52]
 	"-;",											   
@@ -244,12 +252,6 @@ parameter CONF_STR = {
 	"OC,Difficulty Right,A,B;",
 	"OD,Difficulty Left,A,B;",
 	"-;",
-	//LLAPI: OSD menu item
-	//LLAPI Always ON
-	"-,<< LLAPI enabled >>;",
-	"-,<< Use USER I/O port >>;",
-	"-;",
-	//END LLAPI	
 	"P1,Audio & Video;",
 	"P1-;",
 	"P1O23,Stereo Mix,None,25%,50%,100%;",
@@ -601,7 +603,7 @@ Atari7800 main
 
 reg llapi_button_pressed, llapi_button_pressed2;
 
-//Initialise BliSTer port 1 and port 2 based on first button pressed
+//Detect button pressed (mainly Atari controllers that show up with LLAPI type 0)
 always @(posedge CLK_50M) begin
         if (reset) begin
                 llapi_button_pressed  <= 0;
@@ -617,15 +619,13 @@ end
 // controller id is 0 if there is either an Atari controller or no controller
 // if id is 0, assume there is no controller until a button is pressed
 // also check for 255 and treat that as 'no controller' as well
-wire use_llapi  = llapi_en  && llapi_select && ((|llapi_type  && ~(&llapi_type))  || llapi_button_pressed);
-wire use_llapi2 = llapi_en2 && llapi_select && ((|llapi_type2 && ~(&llapi_type2)) || llapi_button_pressed2);
+wire use_llapi  = llapi_en  && ((|llapi_type  && ~(&llapi_type))  || llapi_button_pressed);
+wire use_llapi2 = llapi_en2 && ((|llapi_type2 && ~(&llapi_type2)) || llapi_button_pressed2);
 
 wire [31:0] llapi_buttons, llapi_buttons2;
 wire [71:0] llapi_analog, llapi_analog2;
 wire [7:0]  llapi_type, llapi_type2;
 wire llapi_en, llapi_en2;
-
-wire llapi_select = 1'b1;
 
 
 //Reset and select Menu buttons trigger and delay
@@ -655,7 +655,7 @@ end
 
 wire llapi_latch_o, llapi_latch_o2, llapi_data_o, llapi_data_o2;
 
-//connect the pins of USER I/O port from the I/O board to BliSTer (if LLAPI has been selected in the OSD menu)
+// USER I/O pinout
 
 // Indexes for reference:
 // 0 = D+    = P1 Latch
@@ -666,18 +666,11 @@ wire llapi_latch_o, llapi_latch_o2, llapi_data_o, llapi_data_o2;
 // 5 = RX-   = P2 Data
 
 always_comb begin
-	USER_OUT = 6'b111111;
-	//LLAPI selected in OSD menu
-	if (llapi_select) begin
 		USER_OUT[0] = llapi_latch_o;
 		USER_OUT[1] = llapi_data_o;
-		USER_OUT[2] = ~(llapi_select & ~OSD_STATUS); //This is the Red or Green LED on the BliSter
+		USER_OUT[2] = OSD_STATUS; //This is the Red or Green LED on the BliSter
 		USER_OUT[4] = llapi_latch_o2;
 		USER_OUT[5] = llapi_data_o2;
-	end else begin
-		USER_OUT[0] = 1'b1;
-		USER_OUT[1] = 1'b1;
-	end
 end
 
 //LLAPI string configuration for port 1
@@ -689,7 +682,7 @@ LLAPI llapi
 	.IO_LATCH_OUT(llapi_latch_o),
 	.IO_DATA_IN(USER_IN[1]),
 	.IO_DATA_OUT(llapi_data_o),
-	.ENABLE(llapi_select & ~OSD_STATUS),
+	.ENABLE(~OSD_STATUS),
 	.LLAPI_BUTTONS(llapi_buttons),
 	.LLAPI_ANALOG(llapi_analog),
 	.LLAPI_TYPE(llapi_type),
@@ -705,7 +698,7 @@ LLAPI llapi2
 	.IO_LATCH_OUT(llapi_latch_o2),
 	.IO_DATA_IN(USER_IN[5]),
 	.IO_DATA_OUT(llapi_data_o2),
-	.ENABLE(llapi_select & ~OSD_STATUS),
+	.ENABLE(~OSD_STATUS),
 	.LLAPI_BUTTONS(llapi_buttons2),
 	.LLAPI_ANALOG(llapi_analog2),
 	.LLAPI_TYPE(llapi_type2),
@@ -836,8 +829,6 @@ end
 //Assign (DOWN + FIRST BUTTON) Combinaison to bring the OSD up - P1 and P1 ports.
 //How can I make this a long press detection?
 wire llapi_osd = (llapi_buttons[26] & llapi_buttons[5] & llapi_buttons[0]) || (llapi_buttons2[26] & llapi_buttons2[5] & llapi_buttons2[0]);
-
-////////////////////////////////////////     END OF LLAPI MAIN BLOCK   ///////////////////////////////////////////////////////////
 
 
 ////////////////////////////  MEMORY  ///////////////////////////////////
@@ -1443,6 +1434,9 @@ cofi coffee (
 assign VGA_F1 = tia_f1;
 assign CLK_VIDEO = clk_vid;
 assign VGA_SL = sl[1:0];
+assign VGA_DISABLE = 0;
+
+assign HDMI_BLACKOUT = 1;
 
 wire       vcrop_en = status[22];
 wire [3:0] vcopt    = status[26:23];
