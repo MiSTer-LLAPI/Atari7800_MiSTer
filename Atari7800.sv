@@ -601,31 +601,12 @@ Atari7800 main
 
 //////////////////   LLAPI   ///////////////////
 
-reg llapi_button_pressed, llapi_button_pressed2;
-
-//Detect button pressed (mainly Atari controllers that show up with LLAPI type 0)
-always @(posedge CLK_50M) begin
-        if (reset) begin
-                llapi_button_pressed  <= 0;
-                llapi_button_pressed2 <= 0;
-        end else begin
-                if (|llapi_buttons)
-                        llapi_button_pressed  <= 1;
-                if (|llapi_buttons2)
-                        llapi_button_pressed2 <= 1;
-        end
-end
-
-// controller id is 0 if there is either an Atari controller or no controller
-// if id is 0, assume there is no controller until a button is pressed
-// also check for 255 and treat that as 'no controller' as well
-wire use_llapi  = llapi_en  && ((|llapi_type  && ~(&llapi_type))  || llapi_button_pressed);
-wire use_llapi2 = llapi_en2 && ((|llapi_type2 && ~(&llapi_type2)) || llapi_button_pressed2);
-
 wire [31:0] llapi_buttons, llapi_buttons2;
 wire [71:0] llapi_analog, llapi_analog2;
 wire [7:0]  llapi_type, llapi_type2;
 wire llapi_en, llapi_en2;
+wire llapi_valid, llapi_valid2, llapi_update, llapi_update2;
+wire llapi_reset = RESET | reset | OSD_STATUS;
 
 
 //Reset and select Menu buttons trigger and delay
@@ -666,6 +647,7 @@ wire llapi_latch_o, llapi_latch_o2, llapi_data_o, llapi_data_o2;
 // 5 = RX-   = P2 Data
 
 always_comb begin
+		USER_OUT = '1;
 		USER_OUT[0] = llapi_latch_o;
 		USER_OUT[1] = llapi_data_o;
 		USER_OUT[2] = OSD_STATUS; //This is the Red or Green LED on the BliSter
@@ -682,11 +664,13 @@ LLAPI llapi
 	.IO_LATCH_OUT(llapi_latch_o),
 	.IO_DATA_IN(USER_IN[1]),
 	.IO_DATA_OUT(llapi_data_o),
-	.ENABLE(~OSD_STATUS),
+	.ENABLE(~llapi_src_reset),
 	.LLAPI_BUTTONS(llapi_buttons),
 	.LLAPI_ANALOG(llapi_analog),
 	.LLAPI_TYPE(llapi_type),
-	.LLAPI_EN(llapi_en)
+	.LLAPI_EN(llapi_en),
+	.LLAPI_VALID(llapi_valid),
+	.LLAPI_UPDATE(llapi_update)
 );
 
 //LLAPI string configuration for port 2
@@ -698,138 +682,71 @@ LLAPI llapi2
 	.IO_LATCH_OUT(llapi_latch_o2),
 	.IO_DATA_IN(USER_IN[5]),
 	.IO_DATA_OUT(llapi_data_o2),
-	.ENABLE(~OSD_STATUS),
+	.ENABLE(~llapi_src_reset),
 	.LLAPI_BUTTONS(llapi_buttons2),
 	.LLAPI_ANALOG(llapi_analog2),
 	.LLAPI_TYPE(llapi_type2),
-	.LLAPI_EN(llapi_en2)
+	.LLAPI_EN(llapi_en2),
+	.LLAPI_VALID(llapi_valid2),
+	.LLAPI_UPDATE(llapi_update2)
 );
 
 
-// Controller string provided by core for reference (order is important)
-//Controller specific mapping based on type. More info here : https://docs.google.com/document/d/12XpxrmKYx_jgfEPyw-O2zex1kTQZZ-NSBdLO2RQPRzM/edit
+// Complete per-port reports cross together: type, buttons and all nine axis bytes.
+// Async assertion flushes both clock domains; release is synchronized separately.
+(* async_reg = "true" *) reg [1:0] llapi_src_release = 2'b11;
+(* async_reg = "true" *) reg [1:0] llapi_sys_release = 2'b11;
+always @(posedge CLK_50M or posedge llapi_reset)
+    if (llapi_reset) llapi_src_release <= 2'b11;
+    else llapi_src_release <= {llapi_src_release[0], 1'b0};
+always @(posedge clk_sys or posedge llapi_reset)
+    if (llapi_reset) llapi_sys_release <= 2'b11;
+    else llapi_sys_release <= {llapi_sys_release[0], 1'b0};
+wire llapi_src_reset = llapi_src_release[1];
+wire llapi_sys_reset = llapi_sys_release[1];
+wire [1:0] llapi_source_valid = {llapi_valid2, llapi_valid};
+wire [1:0] llapi_source_update = {llapi_update2, llapi_update};
+wire [1:0][111:0] llapi_source_data = {
+    {llapi_type2, llapi_analog2, llapi_buttons2},
+    {llapi_type, llapi_analog, llapi_buttons}
+};
+wire [1:0] llapi_report_valid;
+wire [1:0][111:0] llapi_report_data;
+wire [1:0][7:0] llapi_report_type;
+wire [1:0][71:0] llapi_report_analog;
+wire [1:0][31:0] llapi_report_buttons;
+genvar llapi_port;
+generate for (llapi_port = 0; llapi_port < 2; llapi_port = llapi_port + 1) begin: llapi_reports
+    llapi_snapshot_cdc #(.WIDTH(112)) mailbox (
+        .src_clk(CLK_50M), .src_reset(llapi_src_reset),
+        .src_valid(llapi_source_valid[llapi_port]),
+        .src_update(llapi_source_update[llapi_port]),
+        .src_data(llapi_source_data[llapi_port]),
+        .dst_clk(clk_sys), .dst_reset(llapi_sys_reset),
+        .dst_valid(llapi_report_valid[llapi_port]), .dst_update(),
+        .dst_data(llapi_report_data[llapi_port])
+    );
+    assign {llapi_report_type[llapi_port], llapi_report_analog[llapi_port],
+            llapi_report_buttons[llapi_port]} = llapi_report_data[llapi_port];
+end endgenerate
 
-//Mapping :  		"J,Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-
-//Note that some games need the Game Select button to be pressed in order to start.
-//We have added a button in the OSD menu to simulate that button, this is to cover the use cases related to controllers that dont have a lot of buttons
-
-
-wire [15:0] joy_ll_a;
-wire [7:0] axis_ll_a;
-wire [15:0] joy_ll_b;
-wire [7:0] axis_ll_b;
-wire [15:0] joy_ll_c;
-wire [7:0] axis_ll_c;
-wire [15:0] joy_ll_d;
-wire [7:0] axis_ll_d;
-
-//Desintermadiate USB controllers connection
-
-
-wire [15:0] joy0 = joy_ll_a;
-wire [15:0] joya_0 = axis_ll_a;
-
-wire [15:0] joy1 = joy_ll_b;
-wire [15:0] joya_1 = axis_ll_b;
-
-wire [15:0] joya_2 = joy_ll_c;
-wire [15:0] joy2 = axis_ll_c;
-
-wire [15:0] joya_3 = joy_ll_d;
-wire [15:0] joy3 = axis_ll_d;
-
-//LLAPI Port 1
-always_comb begin
-	// Mapping for other paddles : HPD, WII_DJHERO, GEMINI, BALLY
-		if ( llapi_type == 7 || llapi_type == 68 || llapi_type == 61 || llapi_type == 42) begin
-		//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-			//Paddle 1
-			joy_ll_a = {
-			6'b0, llapi_buttons[0], 5'b0,
-			4'b0};
-			axis_ll_a = llapi_analog[63:56]  - 128; //all above paddles mapped as a dial
-			axis_ll_b = 8'b0;
-			joy_ll_b = 16'b0;
-	
-	//Mapping for Atari paddle
-		end else if ( llapi_type == 41) begin
-			//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-			//Paddle 1
-			joy_ll_a = {
-			6'b0, llapi_buttons[0], 5'b0,
-			4'b0};
-			axis_ll_a = llapi_analog[63:56]  - 127; //Atari Paddle 1 axis mapped as a dial
-			//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-			
-			//Paddle 2
-			joy_ll_b = {
-			6'b0, llapi_buttons[1], 5'b00,
-			1'b0, 1'b0, 1'b0, 1'b0};
-			axis_ll_b = llapi_analog[55:48] - 127; //Atari Paddle 2 axis mapped as a slider
-			
-		// Mapping for any other controller 
-		end else begin
-			joy_ll_a = {
-				//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-				6'b0, llapi_buttons[4], llapi_buttons[5],llapi_buttons[6], 1'b0, llapi_buttons[1], llapi_buttons[0],
-				llapi_buttons[27], llapi_buttons[26], llapi_buttons[25], llapi_buttons[24] 	// d-pad
-			};
-			axis_ll_a = llapi_analog[7:0] - 128; //Left stick  X Axis3
-			
-			axis_ll_b = 8'b0;
-			joy_ll_b = 16'b0;
-		end
-end
-	
-//LLAPI Port 2
-//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-always_comb begin
-		
-		// Mapping for other paddles : HPD, WII_DJHERO, GEMINI, BALLY
-		if ( llapi_type2 == 7 || llapi_type2 == 68 || llapi_type2 == 61 || llapi_type2 == 42) begin
-		//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-			//Paddle 1
-			joy_ll_c = {
-			6'b0, llapi_buttons2[0], 5'b0,
-			4'b0};
-			axis_ll_c = llapi_analog2[63:56]  - 128; //all above paddles mapped as a dial
-			axis_ll_d = 8'b0;
-			joy_ll_d = 16'b0;
-			
-		//Mapping for Atari paddles
-		end else if ( llapi_type2 == 41) begin
-			//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-			//Paddle 1
-			joy_ll_c = {
-			6'b0, llapi_buttons2[0], 5'b0,
-			4'b0};
-			axis_ll_c = llapi_analog2[63:56]  - 127; //Atari Paddle 1 axis mapped as a dial
-			//Read the list from the end : "Fire1,Fire2,Pause/B&W,Select,Reset(Start),Paddle Button,Diff L,Diff R,Halt;",
-			
-			//Paddle 2
-			joy_ll_d = {
-			6'b0, llapi_buttons2[1], 5'b00,
-			1'b0, 1'b0, 1'b0, 1'b0};
-			axis_ll_d = llapi_analog2[55:48] - 127; //Atari Paddle 2 axis mapped as a slider
-		
-		// Mapping for any other controller 
-		end else begin
-			joy_ll_c = {
-				6'b0, llapi_buttons2[4], llapi_buttons2[5],llapi_buttons2[6], 1'b0, llapi_buttons2[1], llapi_buttons2[0],
-				llapi_buttons2[27], llapi_buttons2[26], llapi_buttons2[25], llapi_buttons2[24] 	// d-pad
-			};
-			axis_ll_c = llapi_analog2[7:0] - 128; //Left stick mode X Axis
-			axis_ll_d = 8'b0;
-			joy_ll_d = 16'b0;
-		end
-end		
-	
-
-//Assign (DOWN + FIRST BUTTON) Combinaison to bring the OSD up - P1 and P1 ports.
-//How can I make this a long press detection?
-wire llapi_osd = (llapi_buttons[26] & llapi_buttons[5] & llapi_buttons[0]) || (llapi_buttons2[26] & llapi_buttons2[5] & llapi_buttons2[0]);
-
+wire [15:0] joy0, joy1, joy2, joy3;
+wire [15:0] joya_0, joya_1, joya_2, joya_3;
+wire [15:0] joya, joyb;
+wire [11:0] llapi_keys0, llapi_keys1;
+wire llapi_osd;
+atari_llapi_controls llapi_controls (
+    .clk_sys(clk_sys), .reset(llapi_sys_reset),
+    .report_valid(llapi_report_valid), .controller_type(llapi_report_type),
+    .buttons(llapi_report_buttons), .analog(llapi_report_analog),
+    .usb_joystick({usb_joy3, usb_joy2, usb_joy1, usb_joy0}),
+    .usb_axis({usb_joya_3, usb_joya_2, usb_joya_1, usb_joya_0}),
+    .swap_players(status[7]), .quadtari_secondary(status[46] && ~iout[0]),
+    .joystick({joy3, joy2, joy1, joy0}),
+    .axis({joya_3, joya_2, joya_1, joya_0}),
+    .joystick_a(joya), .joystick_b(joyb),
+    .keypad_a(llapi_keys0), .keypad_b(llapi_keys1), .osd_request(llapi_osd)
+);
 
 ////////////////////////////  MEMORY  ///////////////////////////////////
 logic [14:0] bios_mask;
@@ -1165,9 +1082,6 @@ ps2 mouse_st (
 wire joya_b2 = ~PBout[2] && ~tia_en && joy0_type != 5;
 wire joyb_b2 = ~PBout[4] && ~tia_en && joy1_type != 5;
 
-logic [15:0] joya, joyb;
-assign joya = (status[46] && ~iout[0]) ? joy2 : (status[7] ? joy1 : joy0);
-assign joyb = (status[46] && ~iout[0]) ? joy3 : (status[7] ? joy0 : joy1);
 
 //    Col0  Col1  Col2
 logic key3, key2, key1; // Row 0
@@ -1178,7 +1092,19 @@ logic keyh, key0, keya; // Row 3
 logic keystart, keyselect, keyhalt, keyrdiff, keyldiff, keybw;
 
 // Follows the format of il, id[1:0], pa[3:0]
-logic [6:0] keypad0, keypad1;
+wire [6:0] keypad0, keypad1;
+logic [6:0] keyboard_keypad0, keyboard_keypad1;
+wire [2:0] llapi_keypad_columns0, llapi_keypad_columns1;
+assign keypad0 = {keyboard_keypad0[6:4] & llapi_keypad_columns0, keyboard_keypad0[3:0]};
+assign keypad1 = {keyboard_keypad1[6:4] & llapi_keypad_columns1, keyboard_keypad1[3:0]};
+atari_llapi_keypad llapi_keypad0 (
+    .clk(clk_sys), .reset(llapi_sys_reset), .keys(llapi_keys0),
+    .rows(PAout[7:4]), .columns(llapi_keypad_columns0)
+);
+atari_llapi_keypad llapi_keypad1 (
+    .clk(clk_sys), .reset(llapi_sys_reset), .keys(llapi_keys1),
+    .rows(PAout[3:0]), .columns(llapi_keypad_columns1)
+);
 wire [3:0] kp_out0 = PAout[7:4];
 wire [3:0] kp_out1 = PAout[3:0];
 logic [3:0] robor, robol;
@@ -1248,27 +1174,27 @@ always @(posedge clk_sys) begin
 		{key1, key2, key3, key4, key5, key6, key7, key8, key9, key0, keyh, keya, keystart, keyselect, keybw, keyldiff, keyrdiff, keyhalt} <= '0;
 
 	// These have pull-ups in an undisturbed state
-	keypad0 <= '1;
-	keypad1 <= '1;
+	keyboard_keypad0 <= '1;
+	keyboard_keypad1 <= '1;
 	// Row 0
-	if (key3) begin keypad0[6] <= kp_out0[0]; keypad1[6] <= kp_out1[0]; end
-	if (key2) begin keypad0[5] <= kp_out0[0]; keypad1[5] <= kp_out1[0]; end
-	if (key1) begin keypad0[4] <= kp_out0[0]; keypad1[4] <= kp_out1[0]; end
+	if (key3) begin keyboard_keypad0[6] <= kp_out0[0]; keyboard_keypad1[6] <= kp_out1[0]; end
+	if (key2) begin keyboard_keypad0[5] <= kp_out0[0]; keyboard_keypad1[5] <= kp_out1[0]; end
+	if (key1) begin keyboard_keypad0[4] <= kp_out0[0]; keyboard_keypad1[4] <= kp_out1[0]; end
 
 	// Row 1
-	if (key6) begin keypad0[6] <= kp_out0[1]; keypad1[6] <= kp_out1[1]; end
-	if (key5) begin keypad0[5] <= kp_out0[1]; keypad1[5] <= kp_out1[1]; end
-	if (key4) begin keypad0[4] <= kp_out0[1]; keypad1[4] <= kp_out1[1]; end
+	if (key6) begin keyboard_keypad0[6] <= kp_out0[1]; keyboard_keypad1[6] <= kp_out1[1]; end
+	if (key5) begin keyboard_keypad0[5] <= kp_out0[1]; keyboard_keypad1[5] <= kp_out1[1]; end
+	if (key4) begin keyboard_keypad0[4] <= kp_out0[1]; keyboard_keypad1[4] <= kp_out1[1]; end
 
 	// Row 2
-	if (key9) begin keypad0[6] <= kp_out0[2]; keypad1[6] <= kp_out1[2]; end
-	if (key8) begin keypad0[5] <= kp_out0[2]; keypad1[5] <= kp_out1[2]; end
-	if (key7) begin keypad0[4] <= kp_out0[2]; keypad1[4] <= kp_out1[2]; end
+	if (key9) begin keyboard_keypad0[6] <= kp_out0[2]; keyboard_keypad1[6] <= kp_out1[2]; end
+	if (key8) begin keyboard_keypad0[5] <= kp_out0[2]; keyboard_keypad1[5] <= kp_out1[2]; end
+	if (key7) begin keyboard_keypad0[4] <= kp_out0[2]; keyboard_keypad1[4] <= kp_out1[2]; end
 
 	// Row 3
-	if (keyh) begin keypad0[6] <= kp_out0[3]; keypad1[6] <= kp_out1[3]; end
-	if (key0) begin keypad0[5] <= kp_out0[3]; keypad1[5] <= kp_out1[3]; end
-	if (keya) begin keypad0[4] <= kp_out0[3]; keypad1[4] <= kp_out1[3]; end
+	if (keyh) begin keyboard_keypad0[6] <= kp_out0[3]; keyboard_keypad1[6] <= kp_out1[3]; end
+	if (key0) begin keyboard_keypad0[5] <= kp_out0[3]; keyboard_keypad1[5] <= kp_out1[3]; end
+	if (keya) begin keyboard_keypad0[4] <= kp_out0[3]; keyboard_keypad1[4] <= kp_out1[3]; end
 
 end
 
