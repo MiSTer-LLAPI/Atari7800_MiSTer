@@ -45,6 +45,7 @@ for {set llapi_preserve_bit 0} {$llapi_preserve_bit < 112} {incr llapi_preserve_
     }
 }
 set_instance_assignment -name PRESERVE_FANOUT_FREE_NODE ON -entity llapi_snapshot_cdc -to {holding[112]}
+set_instance_assignment -name PRESERVE_FANOUT_FREE_NODE ON -entity llapi_snapshot_cdc -to audit_parity
 unset llapi_preserve_bit llapi_preserve_reg
 set_instance_assignment -name DONT_MERGE_REGISTER ON -entity llapi_snapshot_cdc -to *
 set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED -entity llapi_snapshot_cdc -to arrived_meta

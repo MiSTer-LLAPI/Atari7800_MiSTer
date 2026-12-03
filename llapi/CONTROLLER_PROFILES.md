@@ -123,8 +123,12 @@ is delivered before a rapid reconnect. Resets assert together and release throug
 separate synchronizers. The small MIT mailbox and pin-only simulation peer are
 shared with the concurrent Coleco implementation.
 
-The mailbox explicitly preserves raw report registers without downstream fanout,
-so currently unused analog bytes remain present in the physical CDC inventory.
+The mailbox explicitly preserves raw report registers. Quartus 20 can omit
+fanout-free registers from its timing netlist even when `noprune` retains the
+physical registers. A preserved destination-clock parity observer consumes every
+captured report bit with feedback and an update enable. It does not feed gameplay
+or the mailbox handshake. The exact SDC inventory requires this observer, so
+currently unused analog bytes have real fanout for the fitted CDC checks.
 The new QIP settings preserve mailbox registers and keep register retiming,
 duplication and asynchronous pipelining outside this module. The additive SDC
 requires exact endpoints and applies an 8 ns physical net bound to 108 nonconstant

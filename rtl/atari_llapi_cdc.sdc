@@ -55,6 +55,9 @@ namespace eval ::atari_llapi_cdc {
         # Second synchronizer stages retain ordinary same-clock setup/hold.
         select_register $port arrived_sync
         select_register $port returned_sync
+        # A real same-clock consumer retains otherwise-unused raw report bits
+        # in TimeQuest. Its absence is a structural failure, not a CDC pass.
+        select_register $port audit_parity
     }
     if {$constraints != 222} {
         error "Atari LLAPI: incomplete mailbox net constraints ($constraints/222)"

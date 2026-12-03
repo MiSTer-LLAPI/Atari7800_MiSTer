@@ -8,7 +8,7 @@ foreach port {0 1} {
         lappend registers ${prefix}[format {holding[%d]} $bit]
         lappend registers ${prefix}[format {dst_data[%d]} $bit]
     }
-    foreach name {{holding[112]} dst_valid request_level arrived_meta captured_level returned_meta arrived_sync returned_sync} {
+    foreach name {{holding[112]} dst_valid request_level arrived_meta captured_level returned_meta arrived_sync returned_sync audit_parity} {
         lappend registers ${prefix}$name
     }
 }
@@ -52,8 +52,13 @@ if {![catch {source $target} message] || ![string match {*required mailbox regis
     error "Missing physical register was not rejected: $message"
 }
 namespace delete ::atari_llapi_cdc
+set registers [lsearch -all -inline -not -glob $complete {*audit_parity}]
+if {![catch {source $target} message] || ![string match {*required mailbox register is absent:*audit_parity*} $message]} {
+    error "Missing physical observer was not rejected: $message"
+}
+namespace delete ::atari_llapi_cdc
 set registers [concat $complete [list [lindex $complete 0]]]
 if {![catch {source $target} message] || ![string match {*repeated mailbox register*} $message]} {
     error "Duplicate physical register was not rejected: $message"
 }
-puts "PASS constraint selection: 222 unique bounds; absent and duplicate endpoints rejected"
+puts "PASS constraint selection: 222 unique bounds; absent/duplicate endpoints and missing observer rejected"
