@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Compile a legacy LLAPI controller integration and preserve experimental evidence."""
+"""Compile an Enhanced LLAPI 1.2 controller integration and preserve experimental evidence."""
 from datetime import datetime, timezone
 import argparse
 import hashlib
@@ -88,6 +88,13 @@ def build_candidate(revision, output):
     dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True)
     if dirty.strip():
         raise RuntimeError("Compile from a clean committed source tree")
+    driver = ROOT / "llapi/rtl/llapi_protocol.sv"
+    if sha256(driver) != "e25b23648bab350b452ddf95bc0c02bc0d53407a7751d3ca95de125f6c5de88a":
+        raise RuntimeError("Enhanced LLAPI 1.2 transport does not match the reviewed source")
+    qip = (ROOT / "files.qip").read_text()
+    if "SYSTEMVERILOG_FILE rtl/llapi.sv" in qip or not all(p in qip for p in
+            ("llapi/rtl/llapi_protocol.sv", "llapi/rtl/llapi_controller_port.sv")):
+        raise RuntimeError("The compiled project does not select the Enhanced LLAPI 1.2 transport")
     paths = [name for name in subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0") if name]
     source_hashes = {name: sha256(ROOT / name) for name in paths if (ROOT / name).is_file()}
     out.mkdir(parents=True, exist_ok=True)
@@ -98,7 +105,7 @@ def build_candidate(revision, output):
         "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "trigger_sha": os.environ.get("GITHUB_SHA"), "build_image": os.environ.get("BUILD_IMAGE"),
         "started_at": datetime.now(timezone.utc).isoformat(),
-        "driver_version": "legacy complete-report extension; protocol constants unchanged", "controller_type_ids": [1, 4, 6, 11, 14, 34, 43, 47],
+        "driver_version": "1.2", "driver_path": "llapi/rtl/llapi_protocol.sv", "driver_sha256": "e25b23648bab350b452ddf95bc0c02bc0d53407a7751d3ca95de125f6c5de88a", "controller_type_ids": [1, 4, 6, 11, 14, 34, 43, 47],
         "compile_success": False, "rbf_generated": False,
         "five_category_timing_passed": False, "physical_cdc_passed": False,
         "compile_and_timing_passed": False, "candidate_accepted": False, "stable_accepted": False,
@@ -124,7 +131,7 @@ def build_candidate(revision, output):
         info["five_category_timing_passed"] = timing_gate(sta, out / "TIMING.json", started_ns)
         info["compile_and_timing_passed"] = (info["compile_success"]
                                                 and info["five_category_timing_passed"])
-        # The legacy forks have scoped net constraints, but no complete routed
+        # These integrations have scoped net constraints, but no complete routed
         # all-corner CDC acceptance report yet. Never infer that proof from fit
         # success, a functional simulation, or a passing ordinary timing report.
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:

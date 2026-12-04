@@ -53,22 +53,24 @@ module tb_atari_serial;
         check(dut.llapi_report_valid===2'b11,"both serial ports complete their reports");
         check(dut.joya===16'h0118 && dut.joyb===usb1,"real P2 reaches P2, P1 controls are composed with same-player USB");
         check(dut.llapi_keys0===12'h001 && dut.llapi_keys1===12'h800,"serial keypads remain independent");
-        peer0.status_bytes(report(1,24'h080002,4),13);clocks(800);
-        check(dut.llapi_type===8'd11 && dut.joya===16'h0118 && dut.llapi_keys0===12'h001,
-            "unsolicited full-length bytes cannot replace the last requested status report");
+        // Exercise Swap while both just-completed reports are within their
+        // watchdog windows, before deliberately disrupting one physical port.
         status[7]=1;clocks(100);
         check(dut.joya===usb1 && dut.joyb===16'h0118
             && dut.llapi_keys0===12'h800 && dut.llapi_keys1===12'h001,"top-level swap follows the entire controller");
-        status[7]=0;
+        status[7]=0;clocks(100);
+        peer0.status_bytes(report(1,24'h080002,4),13);clocks(800);
+        check(dut.llapi_type!==8'd1 && (dut.joya===16'h0118 || dut.joya===usb0),
+            "unsolicited bytes cannot publish a new controller report");
+        peer0.exchange(report(11,24'h000180,0));clocks(100);
         // While a new identity arrives, no old button/keypad payload may be
         // interpreted with that new identity. Observe only exported signals.
         fork
             peer0.exchange(report(1,24'h000402,2)); // Coleco right + 3 + Right
             begin
-                wait(dut.llapi_valid===1'b0);
-                clocks(100);
-                check(dut.llapi_report_valid[0]===0 && dut.joya===usb0 && dut.llapi_keys0===0,
-                    "type-byte change causes an invalidation before the remaining bytes arrive");
+                clocks(7000);
+                check(dut.llapi_report_valid[0] && dut.joya===16'h0118 && dut.llapi_keys0===1,
+                    "last complete report stays coherent while a new identity is arriving");
                 check(dut.llapi_type===8'd11,"identity is not published ahead of its full payload");
             end
         join
@@ -77,9 +79,9 @@ module tb_atari_serial;
             && dut.llapi_keys0===12'h004,"new type, buttons and keypad arrive as one coherent report");
         peer0.prepare_status();
         peer0.status_bytes(report(1,24'h080001,6),6);
-        clocks(100);
+        clocks(60000);
         check(dut.llapi_report_valid[0]===0 && dut.joya===usb0 && dut.llapi_keys0===0,
-            "truncated frame revokes validity and releases the old buttons");
+            "receive watchdog revokes a truncated frame and releases old buttons");
         peer0.exchange(report(43,24'h005000,15));clocks(100);
         check(dut.joya===usb0 && dut.llapi_keys0===12'h050,"keypad reconnect restores only its numeric inputs");
         peer0.exchange(report(255,24'hffffff,4));clocks(100);

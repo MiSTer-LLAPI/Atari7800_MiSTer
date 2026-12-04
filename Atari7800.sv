@@ -8,7 +8,7 @@
 // work. If not, see http://creativecommons.org/licenses/by-nc/4.0/.
 
 //LLAPI NOTE: 
-// llapi.sv needs to be in rtl folder and needs to be declared in file.qip (set_global_assignment -name SYSTEMVERILOG_FILE rtl/llapi.sv)
+// Enhanced1.2 protocol and report adapter are explicitly selected in files.qip.
 module emu
 (
 	//Master input clock
@@ -238,7 +238,7 @@ parameter CONF_STR = {
 	"ATARI7800;;",
 	//LLAPI: OSD menu item
 	//LLAPI Always ON
-	"-,>> LLAPI enabled core    <<;",
+	"-,>> LLAPI 1.2 enabled     <<;",
 	"-,>> Connect USER I/O port <<;",
 	"-;",
 	//END LLAPI	
@@ -656,7 +656,7 @@ always_comb begin
 end
 
 //LLAPI string configuration for port 1
-LLAPI llapi
+llapi_controller_port #(.EXTENDED_POLL_ACK(1)) llapi
 (
 	.CLK_50M(CLK_50M),
 	.LLAPI_SYNC(VSync),
@@ -674,7 +674,7 @@ LLAPI llapi
 );
 
 //LLAPI string configuration for port 2
-LLAPI llapi2
+llapi_controller_port #(.EXTENDED_POLL_ACK(0)) llapi2
 (
 	.CLK_50M(CLK_50M),
 	.LLAPI_SYNC(VSync),

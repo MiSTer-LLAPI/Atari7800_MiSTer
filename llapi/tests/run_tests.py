@@ -38,12 +38,22 @@ def main():
     tcl = shutil.which('tclsh')
     if not iv or not vv or not tcl:
         raise SystemExit('Install Icarus Verilog and Tcl; optionally set IVERILOG and VVP to their executables.')
-    sources = [ROOT / 'rtl' / (name + '.sv') for name in (
-        'llapi', 'llapi_snapshot_cdc', 'atari_llapi_decode', 'atari_llapi_controls', 'atari_llapi_keypad')]
+    sources = [ROOT / 'llapi/rtl/llapi_protocol.sv', ROOT / 'llapi/rtl/llapi_controller_port.sv'] + [ROOT / 'rtl' / (name + '.sv') for name in (
+         'llapi_snapshot_cdc', 'atari_llapi_decode', 'atari_llapi_controls', 'atari_llapi_keypad')]
+    driver_hash = hashlib.sha256((ROOT / 'llapi/rtl/llapi_protocol.sv').read_bytes()).hexdigest()
+    assert driver_hash == 'e25b23648bab350b452ddf95bc0c02bc0d53407a7751d3ca95de125f6c5de88a', 'Enhanced1.2 transport changed'
+    qip = (ROOT / 'files.qip').read_text()
+    assert 'SYSTEMVERILOG_FILE rtl/llapi.sv' not in qip
+    assert 'llapi/rtl/llapi_protocol.sv' in qip and 'llapi/rtl/llapi_controller_port.sv' in qip
+    top_source = (ROOT / 'Atari7800.sv').read_text()
+    assert 'llapi_controller_port #(.EXTENDED_POLL_ACK(1)) llapi' in top_source
+    assert 'llapi_controller_port #(.EXTENDED_POLL_ACK(0)) llapi2' in top_source
     cases = [('tb_atari_profiles', []), ('tb_atari_serial', [])]
     cases += [('tb_snapshot_cdc', [f'-Ptb_snapshot_cdc.WIDTH=112', f'-Ptb_snapshot_cdc.DEST_HALF={half}'])
               for half in (7, 35, 44)]
+    cases += [('tb_llapi12_port', [f'-Ptb_llapi12_port.EXTENDED_ACK={ack}']) for ack in (0, 1)]
     receipt = {'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+               'driver_version': '1.2', 'driver_sha256': driver_hash,
                'quartus_compiled': False, 'hardware_tested': False, 'cases': [],
                'source_sha256': {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in sources + [ROOT / 'Atari7800.sv', ROOT / 'files.qip',

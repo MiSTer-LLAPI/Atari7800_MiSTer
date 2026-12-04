@@ -1,4 +1,4 @@
-"""Timing rejection and experimental evidence retention for legacy LLAPI builds."""
+"""Timing rejection and experimental evidence retention for Enhanced1.2 LLAPI builds."""
 from contextlib import redirect_stdout
 import importlib.util
 import io
@@ -68,7 +68,10 @@ class AcceptanceGates(unittest.TestCase):
                     revision + ".qpf": project,
                     "sys/ports.vh": "input clk;\n", "roms/boot.rom": "test fixture ROM\n",
                     ".github/workflows/build.yml": "name: fixture\n",
-                    "rtl/llapi.sv": "// fixture driver\n",
+                    "llapi/rtl/llapi_protocol.sv": (BUILD.ROOT / "llapi/rtl/llapi_protocol.sv").read_text(),
+                    "llapi/rtl/llapi_controller_port.sv": (BUILD.ROOT / "llapi/rtl/llapi_controller_port.sv").read_text(),
+                    "files.qip": "set_global_assignment -name SYSTEMVERILOG_FILE llapi/rtl/llapi_protocol.sv\n"
+                                 "set_global_assignment -name SYSTEMVERILOG_FILE llapi/rtl/llapi_controller_port.sv\n",
                 }
                 for name, contents in source_files.items():
                     path = root / name
@@ -109,6 +112,7 @@ class AcceptanceGates(unittest.TestCase):
 
                 with mock.patch.object(BUILD, "ROOT", root), mock.patch.object(BUILD, "run_command", side_effect=quartus), redirect_stdout(io.StringIO()):
                     info = BUILD.build_candidate(revision, output)
+                self.assertEqual(info["driver_version"], "1.2")
                 self.assertIs(info["compile_and_timing_passed"], accepted)
                 self.assertIs(info["candidate_accepted"], False)
                 self.assertIs(info["physical_cdc_passed"], False)

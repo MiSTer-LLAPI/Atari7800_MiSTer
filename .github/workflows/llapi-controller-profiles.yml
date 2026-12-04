@@ -1,12 +1,12 @@
-name: LLAPI controller profiles - functional checks and experimental build
+name: LLAPI 1.2 controller profiles - functional checks and experimental build
 on:
   push:
-    branches: [feature/llapi-controller-profiles]
+    branches: [feature/llapi12-controller-profiles]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: controller-profiles-llapi-quartus
+  group: controller-profiles-llapi12-quartus
   cancel-in-progress: false
 jobs:
   validate:

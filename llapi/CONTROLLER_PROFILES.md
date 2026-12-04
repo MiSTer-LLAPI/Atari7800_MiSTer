@@ -2,21 +2,48 @@
 
 ## Status
 
-This branch extends the existing LLAPI core at
-[`d28695c4457242486f195028e81c8ff17fa5aa6a`](https://github.com/MiSTer-LLAPI/Atari7800_MiSTer/tree/d28695c4457242486f195028e81c8ff17fa5aa6a).
-The seven keypad controller types below are selected automatically from complete
-LLAPI status reports. The native Atari7800 pad (type 4) has its own two-button/HAT
-profile, with USB console controls and analog-axis complements and no keypad.
-No new controller-profile menu is required. The existing
-`Port1 Input` / `Port2 Input` options still select the peripheral emulated for the
-game: use its existing `Auto` header selection or `Keypad` for an Atari 2600
-keypad game. Detecting a physical keypad does not override the game's input mode.
+This Enhanced 1.2 variant extends the published controller-profile source
+`MiSTer-LLAPI/Atari7800_MiSTer` at
+`9a233ba0ab9508c7d8611882ab7228f533bd9492`. The seven keypad controller types
+below are selected automatically from complete LLAPI status reports. The native
+Atari7800 pad (type 4) keeps its two-button/HAT profile, USB console controls and
+analog-axis complements, and no keypad. No controller-profile menu is added.
+The existing `Port1 Input` / `Port2 Input` options still select the peripheral
+emulated for the game: use its existing `Auto` header selection or `Keypad` for
+an Atari 2600 keypad game. Detecting a physical keypad does not override the
+game's input mode. Native inputs, four-paddle routing and player swap remain.
 
-Functional simulations pass. **Quartus compilation, fitting, full-core timing,
-physical CDC measurements and hardware/controller tests remain pending.** No new
-RBF or Update All release is produced by these source changes. The existing
-adapter protocol and timing constants are retained; this is not an upgrade to
-the separate Enhanced 1.2 driver.
+The previous experimental RBF remains available beside the separately named
+`Atari7800_LLAPI12_Experimental_20261204.rbf`. Each exact source commit and
+binary has its own functional/compiler/timing receipts. This source does not
+claim full physical CDC acceptance or successful hardware/controller tests.
+A generated experimental RBF does not turn a failed timing gate into a pass.
+
+## Enhanced LLAPI 1.2 transport
+
+`llapi/rtl/llapi_protocol.sv` is the exact Enhanced 1.2 transport already used by
+the native Jaguar/Intellivision/Atari 5200 work. Its SHA-256 is
+`e25b23648bab350b452ddf95bc0c02bc0d53407a7751d3ca95de125f6c5de88a`.
+The project compiles it and `llapi/rtl/llapi_controller_port.sv`; the previous
+`rtl/llapi.sv` is removed from this variant and from the compiled file set.
+
+The shared adapter enables immediate repolling, retains the extended poll ACK
+on physical port 1 only, and disables automatic mode writes and the command
+interface. No rumble, firmware configuration or new controller command support
+is claimed. It exports the complete status report and invalidates ownership on
+link faults. The adapter preserves all 24 raw buttons and all 72 raw analog/HAT
+bits. It normalizes derived direction buttons using the whole HAT byte: only
+0–7 are directions, so malformed values such as 16 and 255 remain neutral.
+The canonical transport itself is not patched for this integration.
+
+The transport rejects identities `0x00`, `0xf1`, `0xfe` and `0xff`; these release
+LLAPI ownership to USB. In particular, the old ambiguous ID-0 activity fallback
+is no longer available on the physical LLAPI link. The eight explicit profiles
+below retain their mappings. A partial replacement report keeps the previous
+complete snapshot coherent until a full replacement arrives or the receive/link
+watchdog expires. It cannot publish a new identity with old button or axis data.
+Reset and OSD disable flush the transport and existing CDC mailboxes; reconnect
+requires a fresh complete report.
 
 ## Controller mappings
 
@@ -70,11 +97,11 @@ behaviour. The Intellivision disc is reduced to eight digital directions for the
 Atari joystick input. No claim is made that this digital input emulates a
 sixteen-position Intellivision disc or that the thresholds are calibrated.
 
-Ordinary SNES ID 27, Famicom NTT ID 71 and other existing non-keypad devices retain the
-legacy generic gamepad path. They do not inherit an NTT ID 47 keypad. Type 255 is
-always invalid. Ambiguous legacy Atari type 0 activates only after an input is
-observed and loses that activation on invalidation/reset; it cannot authorize a
-later type 255 or steal a USB slot after a disconnect.
+Ordinary SNES ID 27, Famicom NTT ID 71 and other accepted non-keypad devices
+retain the generic gamepad path. They do not inherit an NTT ID 47 keypad. The
+1.2 transport's rejected IDs and USB fallback are described above. The decoder
+unit tests preserve the old connection-scoped type-0 checks as coverage of an
+unchanged mapping function; physical type-0 reports never acquire ownership.
 
 ## Ports, USB, paddles and the keypad matrix
 
@@ -110,12 +137,13 @@ Unused USER_IO outputs 3/6 are explicitly released instead of left unassigned.
 
 ## Complete reports and clock-domain transfer
 
-The legacy driver used to publish identity after byte0 and buttons/axes after
-byte12. It now commits identity, buttons and axes together after all 13 bytes.
-`LLAPI_VALID` identifies that complete report; `LLAPI_UPDATE` marks publication.
-A different identity revokes the old validity while the remainder arrives.
-Truncated transfers, communication timeout, reset and OSD disable invalidate the
-report. No pin waveform constants, adapter commands or firmware settings change.
+The Enhanced 1.2 engine commits identity, buttons and axes together after all
+13 bytes. `LLAPI_VALID` identifies that complete snapshot and is gated by the
+link-fault signal; `LLAPI_UPDATE` marks publication or fault notification.
+A different identity is exposed only with its complete payload. Until then,
+the previous coherent report remains valid within the receive watchdog budget.
+Truncated reports eventually expire, release held inputs and restore USB.
+Reset and OSD disable invalidate both clock domains immediately.
 
 Each complete 112-bit record crosses a request/acknowledge mailbox into the core
 clock domain before profile decoding or USB composition. A pending invalidation
@@ -135,9 +163,10 @@ requires exact endpoints and applies an 8 ns physical net bound to 108 nonconsta
 payload bits plus validity per port and both handshake directions: 222 net
 constraints in total. The four permanently-zero button bits 31:28 need no physical
 registers. Existing platform clock groups and core constraints are unchanged.
-**These constraints are unverified on a fitted design and are not a physical CDC
-pass.** Full-path delay, clock uncertainty, synchronizer setup/hold, operating
-corners, net coverage and ordinary full-core timing still require Quartus reports.
+**The existence of these constraints is not a physical CDC pass.** Every build
+retains its original fitted inventory and timing reports. Full-path delay, clock
+uncertainty, synchronizer setup/hold, operating corners and coverage still need
+separate review before the physical CDC/stable gates can pass.
 
 ## Reproducible verification
 
@@ -150,7 +179,8 @@ python3 llapi/tests/run_tests.py --output /tmp/atari-llapi-validation.json
 Alternatively set `IVERILOG` and `VVP` to their executable paths. The suite checks
 36,439 mapping/routing/matrix assertions, including every keypad combination for
 every profile, all HAT and X/Y byte values, both players, player swap, Quadtari,
-USB ownership, connection-scoped type 0, invalid 255 and all four paddle routes.
+USB ownership, decoder-only connection-scoped type 0, invalid 255 and all four
+paddle routes.
 
 The serial test compiles the **literal LLAPI and keypad blocks extracted from
 `Atari7800.sv`**, with the actual driver, mailbox and production modules. Its
@@ -160,14 +190,22 @@ HAT values, OSD flush/reconnect, unsupported identity and timeout while held.
 The 112-bit mailbox is also checked with three independent destination-clock
 ratios, a stopped destination, rapid invalidation/reconnect and reset.
 
-Before distribution, build this exact branch in Quartus, inspect all timing and
-CDC reports, then test the keypad scan, P1/P2/swap, four paddles, analog calibration,
+The shared `tb_llapi12_port` additionally compiles the production 1.2 engine and
+adapter in both ACK configurations (83/82 assertions). It checks all raw button
+and analog bits, every valid HAT and invalid 16/255, receive-start noise that
+must not accumulate into a false start, immediate repoll, the extended ACK
+window, rejected identities, coherent partial frames, watchdogs and recovery.
+The functional receipt hashes the engine, adapter and actual call-site source;
+the runner checks both the exact engine hash and the project's compiled QIP set.
+
+Before a stable release, build this exact branch in Quartus, inspect all timing
+and CDC reports, then test the keypad scan, P1/P2/swap, four paddles, analog calibration,
 unplug/replug while held, OSD and USB complements on the actual hardware. Record
 adapter firmware, physical controller, board variant and RBF hash with results.
 
 ## Experimental compilation workflow
 
-The `feature/llapi-controller-profiles` branch has a workflow that runs the
+The `feature/llapi12-controller-profiles` branch has a workflow that runs the
 functional regression first, then compiles the explicit `Atari7800` revision
 in a digest-pinned Quartus container. To reproduce the compile locally:
 
@@ -176,7 +214,8 @@ python3 llapi/build_candidate.py --revision Atari7800 --output /tmp/Atari7800-ll
 ```
 
 Use a new empty output directory and a clean committed source tree. The helper
-records the source commit/tree, hashes of all tracked inputs, original compiler
+records `driver_version: "1.2"`, the canonical driver path/hash, the source
+commit/tree, hashes of all tracked inputs, original compiler
 reports, generated build ID, and any newly generated RBF. A fresh RBF is retained
 even if compilation or timing later fails; stale or empty files are never accepted.
 The workflow uploads this evidence on failure as well as success.

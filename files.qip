@@ -24,7 +24,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/RIOT/M6532.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE Atari7800.sv
 set_global_assignment -name SDC_FILE Atari7800.sdc
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/llapi.sv
+set_global_assignment -name SYSTEMVERILOG_FILE llapi/rtl/llapi_protocol.sv
+set_global_assignment -name SYSTEMVERILOG_FILE llapi/rtl/llapi_controller_port.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/llapi_snapshot_cdc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/atari_llapi_decode.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/atari_llapi_controls.sv
